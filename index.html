@@ -2428,6 +2428,8 @@
   .gate-more[hidden]{ display:none !important; }
   .salon-sw{ position:fixed; right:16px; bottom:14px; z-index:40; display:flex; align-items:center; gap:4px; }
   .salon-sw[hidden]{ display:none; }
+  /* en ventanas estrechas el interruptor fijo (abajo a la derecha) tapaba el aviso «Uso formativo»: se sube el aviso */
+  @media (max-width:760px){ #gate:has(#salonRow:not([hidden])) .gate-foot{ padding-bottom:44px; } }
   .salon-btn{ display:inline-flex; align-items:center; gap:8px; padding:6px 10px; border:1px solid var(--c-line, #dfe5e3); border-radius:999px; background:var(--c-card, #fff);
     font:600 13px/1 inherit; font-family:inherit; color:var(--c-dim, #5d6b67); cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,.06); }
   .salon-btn{ opacity:.55; box-shadow:none; background:transparent; font-weight:500; transition:opacity .15s, color .15s, border-color .15s; }
@@ -4967,7 +4969,7 @@
 
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
 <script>
 /* ---------- Estado global ---------- */
 const state = {
@@ -7616,10 +7618,19 @@ function updateCprPanel(force){
 // ---- Lado Monitor: mostrar la pregunta recibida y enviar la respuesta elegida ----
 function showQuestionOnMonitor(payload){
   const letters = ['A','B','C','D'];
-  document.getElementById('quizCardText').textContent = payload.q;
-  document.getElementById('quizCardOptions').innerHTML = payload.options.map((op,i)=>
-    '<button class="quiz-btn" onclick="answerQuestion(\''+payload.id+'\','+i+')"><span class="quiz-opt-letter">'+letters[i]+'</span><span>'+op+'</span></button>'
-  ).join('');
+  if(!payload || !Array.isArray(payload.options)) return;
+  document.getElementById('quizCardText').textContent = String(payload.q==null ? '' : payload.q);
+  // se construye con el DOM (sin innerHTML): el texto de la pregunta y las opciones llega por el canal y se muestra siempre como texto
+  const box = document.getElementById('quizCardOptions');
+  box.textContent = '';
+  const qid = String(payload.id==null ? '' : payload.id);
+  payload.options.slice(0, 4).forEach((op,i)=>{
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'quiz-btn';
+    b.addEventListener('click', ()=>answerQuestion(qid, i));
+    const l = document.createElement('span'); l.className = 'quiz-opt-letter'; l.textContent = letters[i];
+    const t = document.createElement('span'); t.textContent = String(op==null ? '' : op);
+    b.append(l, t); box.appendChild(b);
+  });
   clearTimeout(answerQuestion._t);
   answerQuestion._id = null; answerQuestion._chosen = -1; answerQuestion._pending = null;
   document.getElementById('quizSentMsg').style.display = 'none';
@@ -9009,6 +9020,9 @@ refreshThemeUI();
     const txt = btn.querySelector('.csel-text');
     txt.textContent = o ? o.textContent : '';
     txt.classList.toggle('placeholder', !o || o.value==='');
+    // nombre accesible: la etiqueta del desplegable (si la hay) + la opción elegida
+    const lbl = sel._cselLabel || '', cur = o ? o.textContent.trim() : '';
+    if(lbl || cur) btn.setAttribute('aria-label', lbl && cur ? lbl+': '+cur : (lbl || cur)); else btn.removeAttribute('aria-label');
     btn.disabled = sel.disabled;
     if(openSel===sel) render(sel);
   }
@@ -9023,6 +9037,8 @@ refreshThemeUI();
     sel.classList.add('csel-native');
     sel.insertAdjacentElement('afterend', btn);
     sel._cselBtn = btn;
+    { const l = sel.id && document.querySelector('label[for="'+sel.id+'"]');
+      sel._cselLabel = ((l && l.textContent) || sel.getAttribute('aria-label') || sel.title || '').replace(/\s+/g,' ').trim(); }
     // label for="…" → pulsa el botón
     if(sel.id){ document.querySelectorAll('label[for="'+sel.id+'"]').forEach(l=>l.addEventListener('click', e=>{ e.preventDefault(); btn.focus(); })); }
     btn.addEventListener('click', ()=>{ openSel===sel ? close() : open(sel); });
@@ -10125,7 +10141,7 @@ function showRhythmShare(key, name){
   const el = document.getElementById('rhythmShare'); if(!el) return;
   rhythmShareKey = key;
   const i = RHYTHM_INFO[key];
-  el.innerHTML = '<button type="button" class="rn-close" onclick="hideRhythmShare()" aria-label="Cerrar ficha" title="Cerrar ficha" title="Cerrar ficha">×</button>'
+  el.innerHTML = '<button type="button" class="rn-close" onclick="hideRhythmShare()" aria-label="Cerrar ficha" title="Cerrar ficha">×</button>'
     + '<div class="ri-head-k">Ritmo</div><h3 class="rs-title">'+escapeHtml(i ? i.t : (name||''))+'</h3>'
     + (i ? rhythmThumbHTML(key,i,false) + rhythmBodyHTML(i) : '');
   el.classList.add('open');
