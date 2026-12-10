@@ -5068,6 +5068,159 @@ function LocalChannel(name, key){
   this.presenceState = snap;
   this.unsubscribe = ()=>{ if(closed) return; post({ k:'x' }); closed = true; clearInterval(timer); try{ bc.close(); }catch(e){} return Promise.resolve('ok'); };
 }
+/* ---------- Canales privados de la sala ----------
+   Con una sesión (anónima o de cuenta) la sala usa canales privados que autoriza el servidor:
+     psn:CÓDIGO:down       docente → clase (solo lo recibe quien el docente ha admitido)
+     psn:CÓDIGO:up:UID     un estudiante → docente (cada estudiante solo puede usar el suyo)
+     psn:CÓDIGO:u:UID      docente → un estudiante (mensajes privados y señal de audio)
+   Mientras dura la transición (PSN_LEGACY) se envía también por el canal público antiguo, para que sigan funcionando
+   las versiones anteriores de la app; los duplicados se descartan con la marca _m. Misma interfaz que LocalChannel. */
+const PSN_LEGACY = true;
+var psnUid = null, psnFailAt = 0;
+async function psnAuth(){
+  const c = supaClient(); if(!c || !c.auth || salonOn()) return null;
+  if(psnUid && !psnAuth._chk) return psnUid;
+  if(Date.now() - psnFailAt < 20000) return null;
+  try{
+    let { data } = await c.auth.getSession(); let s = data && data.session;
+    if(!s){ const r = await c.auth.signInAnonymously(); s = r && r.data && r.data.session; }
+    if(!s || !s.user) throw new Error('sin sesión');
+    try{ c.realtime.setAuth(s.access_token); }catch(e){}
+    psnUid = s.user.id; return psnUid;
+  }catch(e){ psnFailAt = Date.now(); psnUid = null; return null; }
+}
+function psnRpc(fn, args){
+  const c = supaClient(); if(!c) return Promise.resolve(null);
+  return c.rpc(fn, args).then(r=> r && !r.error ? r.data : null).catch(()=> null);
+}
+function PsnChannel(c, code, role, pk, uid){
+  const self = this, hs = [], seen = new Set(), seenQ = [], ups = {}, uChs = {}, bind = {};
+  let down = null, myUp = null, uCh = null, legacy = null, meta = null, timer = null, closed = false, subCb = null, startedSync = false;
+  self.mode = 'psn'; self.attached = false; self.members = []; self.onMembers = null;
+  const T = (k, t)=> 'psn:'+code+':'+k+(t ? ':'+t : '');
+  const mk = (name, priv)=> c.channel(name, { config: Object.assign({ broadcast:{ self:false }, presence:{ key:pk } }, priv ? { private:true } : {}) });
+  const mid = ()=> Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+  const deliver = (h, msg)=>{
+    const p = msg && msg.payload;
+    if(p && typeof p==='object' && p._m){ if(seen.has(p._m)) return; seen.add(p._m); seenQ.push(p._m); if(seenQ.length > 500) seen.delete(seenQ.shift()); }
+    h.cb(msg);
+  };
+  // en los canales de subida, el docente sabe quién escribe: un estudiante no puede hacerse pasar por otro (el «from» queda ligado a su sesión)
+  const chk = (m, u)=>{
+    const p = m && m.payload; if(!p || typeof p!=='object') return true;
+    const f = p.from, now = Date.now();
+    if(typeof f==='string' && f){ const b = bind[f]; if(b && b.u!==u && now - b.t < 30000) return false; bind[f] = { u, t:now }; }
+    p._u = u; return true;
+  };
+  const wire = (ch, u)=>{
+    hs.forEach(h=>{
+      if(h.type==='broadcast') ch.on('broadcast', { event:h.ev }, m=>{ if(u && !chk(m, u)) return; deliver(h, m); });
+      else ch.on('presence', { event:h.ev }, ()=>{ try{ h.cb(); }catch(e){} });
+    });
+  };
+  const drop = ch=>{ try{ c.removeChannel(ch); }catch(e){} };
+  legacy = mk('monitor-sala-'+code, false);
+  self.on = (type, filter, cb)=>{ hs.push({ type, ev:(filter && filter.event) || '*', cb }); return self; };
+  self.legacyInstIn = ()=>{ try{ return Object.values(legacy.presenceState()).some(l=>l.some(m=>m.role==='instructor')); }catch(e){ return false; } };
+  self.presenceState = ()=>{
+    const o = {}, add = ch=>{ try{ Object.assign(o, ch.presenceState()); }catch(e){} };
+    if(PSN_LEGACY || self.mode==='legacy') add(legacy);
+    if(self.mode==='psn'){ if(down) add(down); Object.keys(ups).forEach(u=>add(ups[u])); }
+    return o;
+  };
+  const idToUid = id=>{ const b = bind[id]; if(b) return b.u;
+    for(const u of Object.keys(ups)){ try{ if(Object.values(ups[u].presenceState()).some(l=>l.some(m=>m.id===id))) return u; }catch(e){} } return null; };
+  // --- docente ---
+  async function sync(){
+    if(closed || role!=='instructor' || self.mode!=='psn') return;
+    const list = await psnRpc('sala_members', { p_code:code });
+    if(closed || !Array.isArray(list)) return;
+    self.members = list;
+    const want = new Set(list.filter(m=>m.status==='ok').map(m=>m.uid));
+    want.forEach(u=>{ if(!ups[u]) openUp(u); });
+    Object.keys(ups).forEach(u=>{ if(!want.has(u)){ drop(ups[u]); delete ups[u]; } });
+    try{ if(self.onMembers) self.onMembers(list); }catch(e){}
+  }
+  self.sync = sync;
+  function openUp(u){
+    const ch = mk(T('up', u), true); ups[u] = ch; wire(ch, u);
+    ch.subscribe(st=>{ if((st==='CHANNEL_ERROR' || st==='TIMED_OUT') && ups[u]===ch){ delete ups[u]; drop(ch); } });   // se reintenta en la siguiente sincronización
+  }
+  function uSend(u, msg){
+    let e = uChs[u];
+    if(!e){
+      const ch = mk(T('u', u), true); e = uChs[u] = { ch, ready:false, q:[], t:Date.now() };
+      ch.subscribe(st=>{
+        if(st==='SUBSCRIBED'){ e.ready = true; e.q.splice(0).forEach(m=>{ try{ ch.send(m); }catch(x){} }); }
+        else if((st==='CHANNEL_ERROR' || st==='TIMED_OUT') && uChs[u]===e){ delete uChs[u]; drop(ch); }
+      });
+    }
+    e.t = Date.now(); if(e.ready) e.ch.send(msg); else e.q.push(msg);
+  }
+  // --- estudiante: se conecta a los canales privados cuando el servidor lo ha admitido ---
+  self.attach = ()=> new Promise((res, rej)=>{
+    if(self.attached) return res(true);
+    if(role!=='monitor' || self.mode!=='psn') return rej(new Error('modo'));
+    let n = 0, done = false;
+    const fail = e=>{ if(done) return; done = true; [down, uCh, myUp].forEach(x=>{ if(x) drop(x); }); down = uCh = myUp = null; rej(e || new Error('canal')); };
+    const ok = ()=>{ if(done) return; if(++n >= 3){ done = true; self.attached = true; if(meta){ try{ myUp.track(meta); }catch(e){} } res(true); } };
+    down = mk(T('down'), true); wire(down);
+    uCh = mk(T('u', uid), true); wire(uCh);
+    myUp = mk(T('up', uid), true);
+    [down, uCh, myUp].forEach(ch=> ch.subscribe(st=>{ if(st==='SUBSCRIBED') ok(); else if(st==='CHANNEL_ERROR' || st==='TIMED_OUT') fail(new Error(st)); }));
+    setTimeout(()=>fail(new Error('tiempo')), 10000);
+  });
+  self.subscribe = cb=>{
+    subCb = cb; let told = false;
+    const tell = s=>{ if(told && s==='SUBSCRIBED') return; if(s==='SUBSCRIBED') told = true; try{ if(cb) cb(s); }catch(e){} };
+    if(role==='instructor' && self.mode==='psn'){
+      down = mk(T('down'), true); wire(down);
+      down.subscribe(st=>{
+        if(st==='SUBSCRIBED'){
+          if(meta){ try{ down.track(meta); }catch(e){} }
+          if(!startedSync){ startedSync = true; sync(); timer = setInterval(()=>{ sync(); const t = Date.now(); Object.keys(uChs).forEach(u=>{ if(t - uChs[u].t > 60000){ drop(uChs[u].ch); delete uChs[u]; } }); }, 2500); }
+          if(!PSN_LEGACY) tell('SUBSCRIBED');
+        } else if(st==='CHANNEL_ERROR' || st==='TIMED_OUT'){
+          if(self.mode==='psn' && PSN_LEGACY){ self.mode = 'legacy'; drop(down); down = null; }   // sin canales privados: sigue como antes por el público
+          else if(!PSN_LEGACY) tell(st);
+        }
+      });
+    } else if(!PSN_LEGACY){ setTimeout(()=>tell('SUBSCRIBED'), 0); }
+    if(PSN_LEGACY || self.mode==='legacy'){
+      wire(legacy);
+      legacy.subscribe(st=>{ if(st==='SUBSCRIBED') tell(st); else if(st==='CHANNEL_ERROR' || st==='TIMED_OUT') tell(st); });
+    }
+    return self;
+  };
+  self.send = o=>{
+    const ev = o.event, p0 = o.payload;
+    const p = (p0 && typeof p0==='object') ? Object.assign({}, p0, { _m: mid() }) : p0;
+    const msg = { type:'broadcast', event:ev, payload:p };
+    try{
+      if(self.mode==='psn'){
+        if(role==='instructor'){
+          const to = p && p.to, tu = (to && to!=='*' && (ev==='au' || ev==='chat')) ? idToUid(to) : null;
+          if(tu) uSend(tu, msg); else if(down) down.send(msg);
+        } else if(myUp && self.attached) myUp.send(msg);
+      }
+    }catch(e){}
+    if(PSN_LEGACY || self.mode==='legacy'){ try{ return legacy.send(msg); }catch(e){} }
+    return Promise.resolve('ok');
+  };
+  self.track = m=>{
+    meta = m;
+    try{ if(self.mode==='psn'){ if(role==='instructor' && down) down.track(m); else if(myUp && self.attached) myUp.track(m); } }catch(e){}
+    if(PSN_LEGACY || self.mode==='legacy'){ try{ legacy.track(m); }catch(e){} }
+    return Promise.resolve('ok');
+  };
+  self.untrack = ()=> Promise.resolve('ok');
+  self.unsubscribe = ()=>{
+    if(closed) return Promise.resolve('ok'); closed = true; clearInterval(timer);
+    [down, uCh, myUp, legacy].forEach(x=>{ if(x) drop(x); });
+    Object.keys(ups).forEach(u=>drop(ups[u])); Object.keys(uChs).forEach(u=>drop(uChs[u].ch));
+    return Promise.resolve('ok');
+  };
+}
 /* Descarga la app como un único archivo HTML para abrirla sin internet (doble clic) en un ordenador donde nunca se abrió.
    Lleva el modo offline activado la primera vez que se abre; después el interruptor de la entrada manda. */
 function offlineContent(){
@@ -5745,6 +5898,7 @@ function salaShare(){
 async function salaRegister(){
   if(role === 'instructor' || selectedRole === 'instructor') salaHistAdd(roomCode);   // selectedRole: el primer registro se hace antes de fijar role
   const c = supaClient(); if(!c || !roomCode) return { ok:false, reason:'net' };
+  await psnAuth();   // con sesión, el servidor anota quién es el docente de la sala
   try{ const { data, error } = await c.rpc('sala_register', { p_code:roomCode, p_owner:invDevice(), p_adm:salaAdmGet(), p_pin:resPin() });
     if(error || !data) return { ok:false, reason:'net' }; return data; }catch(e){ return { ok:false, reason:'net' }; }
 }
@@ -6015,7 +6169,11 @@ function joinOnReq(p){
 function joinDecide(id, ok){
   const i = joinPending.findIndex(x=>x.id===id); if(i<0) return;
   joinPending.splice(i,1); joinDecided[id] = !!ok;
-  try{ channel.send({ type:'broadcast', event:'join_res', payload:{ to:id, ok:!!ok } }); }catch(e){}
+  if(/^[0-9a-f-]{36}$/.test(id)){   // estudiante con sesión: decide el servidor
+    psnRpc('sala_admit', { p_code:roomCode, p_uid:id, p_ok:!!ok }).then(()=>{ try{ channel.sync(); }catch(e){} });
+  } else {
+    try{ channel.send({ type:'broadcast', event:'join_res', payload:{ to:id, ok:!!ok } }); }catch(e){}
+  }
   joinRender();
 }
 function joinDecideAll(){ joinPending.slice().forEach(x=>joinDecide(x.id, true)); }
@@ -6033,6 +6191,51 @@ function joinRender(){
   }
 }
 setInterval(()=>{ if(!joinPending.length) return; const t = Date.now(); const k = joinPending.length; joinPending = joinPending.filter(x=>t-x.last < 14000); if(joinPending.length!==k) joinRender(); }, 3000);
+/* Solicitudes de estudiantes con sesión: las lista el servidor (sala_members) cada pocos segundos. */
+function joinSyncMembers(list){
+  if(role!=='instructor') return;
+  const now = Date.now(), ids = new Set(); let ch = false;
+  list.forEach(m=>{
+    if(m.status!=='pending' || !(now - Date.parse(m.seen_at) < 40000)) return;   // si dejó de preguntar, ya no está esperando
+    ids.add(m.uid); const nm = String(m.name||'').trim().slice(0,24), cur = joinPending.find(x=>x.id===m.uid);
+    if(cur){ cur.last = now; if(cur.name!==nm){ cur.name = nm; ch = true; } } else { joinPending.push({ id:m.uid, name:nm, last:now, srv:true }); ch = true; }
+  });
+  const k = joinPending.length; joinPending = joinPending.filter(x=>!x.srv || ids.has(x.id)); if(joinPending.length!==k) ch = true;
+  if(ch) joinRender();
+}
+/* Estudiante con sesión: pregunta al servidor si el docente está y si lo ha admitido; al ser admitido se conecta a los canales privados. */
+function psnGateStart(enter){
+  const st = document.getElementById('gateStatus'), btn = document.getElementById('btnConnect');
+  const w = connectRoom._wait = { enter, tm:null, done:false, psn:true };
+  btn.disabled = true; joinWaitBtn(true);
+  let hadWait = false;
+  const fin = ()=>{ w.done = true; clearTimeout(w.tm); connectRoom._wait = null; connectRoom._gateCheck = null; btn.disabled = false; joinWaitBtn(false); st.classList.remove('wait'); };
+  const legacyGate = ()=>{ fin(); channel.mode = 'legacy'; salaGateStart(enter); };   // docente con una versión anterior de la app: puerta de siempre
+  const again = ()=>{ w.tm = setTimeout(tick, 2500); };
+  const tick = async ()=>{
+    if(connectRoom._wait!==w || w.done) return;
+    const nm = (document.getElementById('stuNameInput')||{}).value||'';
+    let r = await psnRpc('sala_join_status', { p_code:roomCode });
+    if(connectRoom._wait!==w || w.done) return;
+    if(r && r.ok===false && r.reason==='none') r = await psnRpc('sala_join', { p_code:roomCode, p_name:nm });
+    if(connectRoom._wait!==w || w.done) return;
+    if(!r){ st.textContent = 'Sin conexión con el servidor. Reintentando…'; st.classList.add('wait'); again(); return; }
+    if(r.ok===false){ fin(); st.textContent = 'La sala ya no está abierta.'; st.classList.add('bad'); try{ channel.unsubscribe(); }catch(e){} channel = null; roomCode = null; return; }
+    if(r.status==='teacher'){ legacyGate(); return; }
+    if(r.status==='denied'){ fin(); st.textContent = 'El docente no ha admitido tu entrada.'; st.classList.add('bad'); try{ channel.unsubscribe(); }catch(e){} channel = null; roomCode = null; return; }
+    if(!r.teacher){
+      if(PSN_LEGACY && channel.legacyInstIn()){ legacyGate(); return; }
+      hadWait = true; st.textContent = 'Docente no presente en la sala, esperando…'; st.classList.add('wait'); again(); return;
+    }
+    if(r.status==='pending'){ st.textContent = hadWait ? 'Docente conectado. Esperando a que te admita…' : 'Esperando a que el docente te admita…'; st.classList.add('wait'); again(); return; }
+    st.textContent = 'Conectando…';
+    try{ await channel.attach(); }
+    catch(e){ if(connectRoom._wait!==w || w.done) return; if(PSN_LEGACY){ legacyGate(); return; } st.textContent = 'No se pudo conectar. Reintentando…'; again(); return; }
+    if(connectRoom._wait!==w || w.done) return;
+    fin(); enter();
+  };
+  tick();
+}
 /* Estudiante: espera a que el docente esté en la sala y, si hace falta, a que lo admita. */
 function salaGateStart(enter){
   const st = document.getElementById('gateStatus'), btn = document.getElementById('btnConnect');
@@ -6058,13 +6261,13 @@ function joinOnRes(p){
   w.done = true; clearTimeout(w.tm); connectRoom._wait = null; connectRoom._gateCheck = null;
   const btn = document.getElementById('btnConnect'); btn.disabled = false; joinWaitBtn(false); document.getElementById('gateStatus').classList.remove('wait');
   if(p.ok){ w.enter(); }
-  else { const gs = document.getElementById('gateStatus'); gs.textContent = 'El docente no ha admitido tu entrada.'; gs.classList.add('bad'); try{ supa.removeChannel(channel); }catch(e){} channel = null; roomCode = null; }
+  else { const gs = document.getElementById('gateStatus'); gs.textContent = 'El docente no ha admitido tu entrada.'; gs.classList.add('bad'); try{ channel.unsubscribe(); }catch(e){} channel = null; roomCode = null; }
 }
 function joinWaitCancel(){
   { const s0 = document.getElementById('gateStatus'); if(s0) s0.classList.remove('wait'); }
   salaCountdownStop(); { const b0 = document.getElementById('btnConnect'); if(b0) b0.disabled = false; }
   const w = connectRoom._wait; if(!w) return; w.done = true; clearTimeout(w.tm); connectRoom._wait = null; connectRoom._gateCheck = null;
-  try{ supa.removeChannel(channel); }catch(e){} channel = null; roomCode = null;
+  try{ channel.unsubscribe(); }catch(e){} channel = null; roomCode = null;
   const btn = document.getElementById('btnConnect'); if(btn) btn.disabled = false; joinWaitBtn(false);
   const st = document.getElementById('gateStatus'); if(st){ st.textContent = ''; st.classList.remove('bad'); }
 }
@@ -6629,7 +6832,26 @@ async function connectRoom(){
   supa = salon ? null : supaClient();
   // presence: cada dispositivo se anuncia con su rol, así el docente sabe cuántos estudiantes hay
   const presenceKey = role+'-'+Math.random().toString(36).slice(2,10); connectRoom._pk = presenceKey;
-  channel = salon ? new LocalChannel('monitor-salon-'+roomCode, presenceKey) : supa.channel('monitor-sala-'+roomCode, { config: { broadcast: { self:false }, presence: { key: presenceKey } } });
+  // canales privados (autorizados por el servidor); si no hay sesión, se usa el canal público de siempre
+  let psnOn = false;
+  if(!salon && supa && !(role==='monitor' && roomCode===DEV_ROOM)){
+    const uid = await psnAuth();
+    if(uid){
+      if(role==='monitor'){
+        const gs0 = document.getElementById('gateStatus');
+        const jr = await psnRpc('sala_join', { p_code:roomCode, p_name:(document.getElementById('stuNameInput')||{}).value||'' });
+        const back = msg=>{ gs0.textContent = msg; gs0.classList.add('bad'); role = null; roomCode = null; };
+        if(jr && jr.ok===false && jr.reason==='busy'){ back('Demasiados intentos con códigos erróneos.\nEspera unos minutos e inténtalo de nuevo.'); return; }
+        if(jr && jr.ok===false && jr.reason==='invalid'){ back('Código inválido.\nSolicita al docente el código de su sala.'); return; }
+        if(jr && jr.ok===false && jr.reason==='early'){ role = null; roomCode = null; salaCountdown(jr.starts, jr.now); return; }
+        psnOn = !!(jr && jr.ok && jr.status!=='teacher');   // «teacher»: es el mismo navegador del docente (pruebas): canal público
+      } else psnOn = true;
+    }
+  }
+  channel = salon ? new LocalChannel('monitor-salon-'+roomCode, presenceKey)
+    : psnOn ? new PsnChannel(supa, roomCode, role, presenceKey, psnUid)
+    : supa.channel('monitor-sala-'+roomCode, { config: { broadcast: { self:false }, presence: { key: presenceKey } } });
+  if(psnOn && role==='instructor') channel.onMembers = joinSyncMembers;
   if(role==='instructor') channel.on('presence', { event:'sync' }, ()=>{ updateStudentCount(); auRosterSync(); if(sndMuted) sndBroadcast(); });
 
   if(role==='monitor'){
@@ -6678,6 +6900,7 @@ async function connectRoom(){
 
   channel.subscribe((status)=>{
     if(status==='SUBSCRIBED'){
+      if(role==='monitor' && channel.mode==='psn'){ psnGateStart(enterRoomUI); return; }
       if(role==='monitor' && !connectRoom._rejoinNow && roomCode!==DEV_ROOM && !salonOn()){ salaGateStart(enterRoomUI); return; }
       enterRoomUI();
     } else if(status==='CHANNEL_ERROR' || status==='TIMED_OUT'){
@@ -6705,6 +6928,7 @@ async function connectRoom(){
       if(role==='monitor'){ const ni = document.getElementById('stuNameInput'); if(ni) stuNameSet(ni.value); }
       stuTrack(); chatRender();
       if(role==='monitor') auSend('*', 'hello');
+      if(role==='monitor' && channel.mode==='psn'){ [3000, 7000].forEach(t=>setTimeout(()=>{ if(channel){ try{ aulaAsk(); auSend('*', 'hello'); }catch(e){} } }, t)); }
       if(role==='instructor') updateStudentCount();
       document.getElementById('roomDot').classList.add('on');
       document.getElementById('gate').style.display = 'none';
@@ -10549,7 +10773,7 @@ var stuJoinedAt = 0;
 function stuTrack(){
   if(!channel) return;
   if(!stuJoinedAt) stuJoinedAt = Date.now();
-  const p = { role, at: stuJoinedAt, id: myId }; if(role==='monitor'){ const n = stuNameGet(); if(n) p.name = n; }
+  const p = { role, at: stuJoinedAt, id: myId }; if(psnUid) p.uid = psnUid; if(role==='monitor'){ const n = stuNameGet(); if(n) p.name = n; }
   try{ channel.track(p); }catch(e){}
 }
 function stuNameUI(){ const el = document.getElementById('stName'); if(el){ const n = stuNameGet(); el.textContent = n || 'Sin nombre'; } }
@@ -12901,6 +13125,7 @@ function chatOnRemote(p){
   } else if(m.role==='instructor'){ if(m.to!=='*' && m.to!==myId) return; }
   else if(m.to!=='*' || !CHAT.cfg.on || !CHAT.cfg.room || CHAT.cfg.muted.includes(m.from)) return;
   chatAdd(m, false);
+  if(role==='instructor' && m.to==='*' && channel && channel.mode==='psn'){ try{ channel.send({ type:'broadcast', event:'chat', payload:p }); }catch(e){} }   // los estudiantes solo hablan con el docente: él lo reenvía a la clase
 }
 function chatSend(){
   const inp = document.getElementById('chatIn'), text = (inp.value || '').trim().slice(0,280);
