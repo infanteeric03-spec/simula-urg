@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maqueta · Desfibrilador: desfibrilar y cardiovertir</title>
+<style>
+  :root{ --bg:#f5f8f9; --card:#fff; --ink:#1b2a2e; --mut:#5d6f74; --line:#dbe4e7; --green:#0f5c4a; --tint:#e3f3ee;
+    --ecg:#35ff6b; --spo2:#21d4fd; --warn:#ffd23f; --red:#ff4d4d; --bezel:#22292c; --bezel2:#171c1e; }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  .doc{ max-width:1080px; margin:0 auto; padding:20px 14px 60px; }
+  h1{ font-size:22px; margin:0 0 4px; } h2{ font-size:16px; margin:28px 0 8px; }
+  p,li{ font-size:14px; line-height:1.5; color:#33464b; }
+  .tag{ display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; background:var(--tint); color:var(--green); }
+  .audioHint{ margin:10px 0 14px; font-size:13px; color:var(--mut); }
+
+  /* ---------- desfibrilador ---------- */
+  .dev{ display:grid; grid-template-columns:minmax(0,1fr) 250px; gap:12px; background:linear-gradient(180deg,var(--bezel),var(--bezel2));
+    border-radius:22px; padding:14px; box-shadow:0 18px 50px rgba(10,40,50,.28); color:#e9eef0; user-select:none; -webkit-user-select:none; }
+  .scr{ position:relative; background:#05080a; border-radius:10px; border:2px solid #0d1416; overflow:hidden; display:flex; flex-direction:column; min-height:330px; }
+  .sbar{ display:flex; align-items:center; gap:8px; padding:6px 10px; font-size:12px; font-weight:700; letter-spacing:.04em; border-bottom:1px solid #12201f; color:#b9c7cb; flex-wrap:wrap; }
+  .pill{ padding:2px 8px; border-radius:5px; background:#1b2629; color:#cfe0e4; }
+  .pill.mode{ background:#2a1d0a; color:#ffb547; } .pill.mode.sync{ background:#0d3320; color:#4dff8f; }
+  .pill.en{ background:#141e33; color:#9fc3ff; } .pill.en.ready{ background:#5a1010; color:#ffd2d2; animation:blink .6s steps(2) infinite; }
+  .sbar .r{ margin-left:auto; display:flex; gap:10px; font-variant-numeric:tabular-nums; }
+  @keyframes blink{ 50%{ opacity:.45; } }
+  .traces{ position:relative; flex:1; display:grid; grid-template-columns:minmax(0,1fr) 112px; grid-template-rows:2.2fr 1fr; min-height:0; }
+  .tr{ position:relative; min-width:0; min-height:0; }
+  .tr canvas{ position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .tr .lb{ position:absolute; left:8px; top:4px; font-size:11px; font-weight:700; z-index:2; }
+  .num{ display:flex; flex-direction:column; justify-content:center; padding:4px 10px; border-left:1px solid #12201f; }
+  .num .k{ font-size:11px; font-weight:700; letter-spacing:.05em; } .num .v{ font-size:44px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+  .num.fc{ color:var(--ecg); } .num.sp{ color:var(--spo2); } .num.sp .v{ font-size:34px; }
+  .heart{ display:inline-block; color:var(--ecg); opacity:.25; transition:opacity .05s; margin-left:4px; } .heart.on{ opacity:1; }
+  .msg{ position:absolute; left:50%; top:46px; transform:translateX(-50%); z-index:5; max-width:92%; text-align:center; font-weight:800; font-size:15px; letter-spacing:.03em;
+    padding:6px 14px; border-radius:6px; background:rgba(0,0,0,.72); border:1px solid #333; color:var(--warn); pointer-events:none; white-space:pre-line; }
+  .msg:empty{ display:none; } .msg.red{ color:#fff; background:#a01818; border-color:#e04444; } .msg.ok{ color:#4dff8f; }
+  .alarm{ position:absolute; right:122px; top:36px; z-index:4; font-size:12px; font-weight:800; padding:3px 8px; border-radius:4px; background:#c01818; color:#fff; animation:blink 1s steps(2) infinite; }
+  .alarm[hidden]{ display:none; }
+  .chg{ height:8px; background:#111b1d; border-top:1px solid #12201f; } .chg i{ display:block; height:100%; width:0; background:linear-gradient(90deg,#ffb020,#ff4d4d); }
+  .flash{ position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; z-index:6; }
+  .flash.go{ animation:flash .45s ease-out; } @keyframes flash{ 0%{ opacity:.85; } 100%{ opacity:0; } }
+
+  .ctl{ display:flex; flex-direction:column; gap:10px; }
+  .step{ background:#2b3337; border-radius:12px; padding:8px 10px; }
+  .step h4{ margin:0 0 6px; font-size:12px; letter-spacing:.05em; color:#b9c7cb; display:flex; align-items:center; gap:6px; }
+  .n{ display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; background:#e9eef0; color:#1b2a2e; font-size:12px; font-weight:800; flex:none; }
+  .dial{ display:flex; align-items:center; gap:8px; }
+  .knob{ position:relative; width:64px; height:64px; border-radius:50%; background:radial-gradient(circle at 35% 30%,#4a5559,#15191b 70%); border:2px solid #0b0e0f; box-shadow:0 3px 8px rgba(0,0,0,.5); flex:none; cursor:grab; touch-action:none; }
+  .knob::after{ content:""; position:absolute; left:50%; top:6px; width:4px; height:18px; margin-left:-2px; border-radius:2px; background:#ffd23f; }
+  .ev{ flex:1; text-align:center; } .ev b{ display:block; font-size:30px; font-variant-numeric:tabular-nums; line-height:1; } .ev small{ color:#9aabaf; font-size:11px; }
+  .pm{ display:flex; gap:6px; margin-top:6px; } .pm button{ flex:1; }
+  .ctl button{ font:inherit; border:0; border-radius:10px; cursor:pointer; color:#11181a; font-weight:800; letter-spacing:.03em; }
+  .pm button{ background:#59656a; color:#fff; padding:6px 0; font-size:15px; }
+  .bsync{ display:flex; align-items:center; justify-content:center; gap:8px; background:#3a4448; color:#e9eef0 !important; padding:10px; font-size:15px; }
+  .bsync .led{ width:12px; height:12px; border-radius:50%; background:#20302a; box-shadow:inset 0 0 2px #000; }
+  .bsync.on .led{ background:#4dff8f; box-shadow:0 0 10px #4dff8f; }
+  .bcharge{ background:#f5c400; padding:14px 10px; font-size:17px; display:flex; align-items:center; justify-content:center; gap:8px; }
+  .bshock{ position:relative; background:#d8341f; color:#fff !important; padding:20px 10px; font-size:19px; display:flex; align-items:center; justify-content:center; gap:8px;
+    touch-action:none; -webkit-touch-callout:none; box-shadow:0 0 0 3px #7a1b10 inset; }
+  .bshock.ready{ animation:pulse .7s ease-in-out infinite; } .bshock.held{ transform:scale(.97); background:#a51e0e; }
+  @keyframes pulse{ 50%{ box-shadow:0 0 0 3px #7a1b10 inset, 0 0 22px 4px rgba(255,90,60,.85); } }
+  .bdis{ background:#59656a; color:#fff !important; padding:8px; font-size:12px; font-weight:700 !important; }
+  .ctl button:disabled{ opacity:.45; cursor:default; }
+
+  .prep{ display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
+  .prep button{ font:inherit; font-size:13px; border:1px solid var(--line); background:#fff; border-radius:999px; padding:7px 12px; cursor:pointer; color:var(--ink); }
+  .prep button.done{ background:var(--tint); border-color:#9fd5c3; color:var(--green); font-weight:700; }
+  .prep button.done::before{ content:"✓ "; }
+
+  .row2{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:14px; margin-top:16px; }
+  .card{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 14px; }
+  .card h3{ margin:0 0 10px; font-size:14px; } .card h3 small{ font-weight:500; color:var(--mut); }
+  .fld{ display:flex; flex-direction:column; gap:4px; margin-bottom:10px; font-size:13px; }
+  .fld select{ font:inherit; padding:7px 8px; border-radius:8px; border:1px solid var(--line); background:#fff; }
+  .chk{ display:flex; align-items:center; gap:8px; font-size:13px; margin:6px 0; }
+  .card .btn{ font:inherit; font-size:13px; border:1px solid var(--line); background:#fff; border-radius:8px; padding:7px 12px; cursor:pointer; }
+  .log{ list-style:none; margin:0; padding:0; max-height:330px; overflow:auto; font-size:13px; }
+  .log li{ display:flex; gap:8px; padding:5px 0; border-bottom:1px solid #eef2f3; line-height:1.35; }
+  .log li .t{ color:var(--mut); font-variant-numeric:tabular-nums; flex:none; width:42px; }
+  .log li.ok .x{ color:#0f7a4a; } .log li.warn .x{ color:#a26a00; } .log li.err .x{ color:#b3261e; } .log li.sh .x{ font-weight:700; }
+  .log li .x b{ font-weight:700; }
+  details{ margin-top:10px; font-size:13px; } summary{ cursor:pointer; font-weight:700; color:var(--green); }
+  table.ref{ border-collapse:collapse; width:100%; margin-top:8px; font-size:13px; }
+  table.ref td,table.ref th{ border-bottom:1px solid var(--line); padding:5px 6px; text-align:left; vertical-align:top; }
+
+  @media (max-width:820px){
+    .dev{ grid-template-columns:1fr; padding:10px; }
+    .ctl{ display:grid; grid-template-columns:1fr 1fr; }
+    .ctl .step{ grid-column:1 / -1; }
+    .bshock{ grid-column:1 / -1; }
+    .row2{ grid-template-columns:1fr; }
+    .scr{ min-height:270px; }
+    .traces{ grid-template-columns:minmax(0,1fr) 92px; }
+    .num .v{ font-size:34px; } .num.sp .v{ font-size:26px; }
+    .alarm{ right:100px; }
+  }
+</style>
+</head>
+<body>
+<div class="doc">
+  <span class="tag">Maqueta · no aplicada</span>
+  <h1>Desfibrilador manual: desfibrilar y cardiovertir</h1>
+  <p>Simula un desfibrilador bifásico en modo manual, con la secuencia real: <b>1 · elegir la energía</b>, <b>SINC</b> si es una cardioversión, <b>2 · cargar</b> y <b>3 · descargar</b>. En modo sincronizado el equipo marca cada onda R y, mientras se mantiene pulsada la descarga, espera a la siguiente R para soltarla. Hay sonido de carga, aviso de «carga completa», descarga, alarma y pitido de cada QRS, y voz opcional.</p>
+  <p class="audioHint">🔊 Sube el volumen: el sonido empieza al pulsar cualquier botón. Prueba con la <b>TV con pulso</b> (que ya está puesta): sedación, parches, SINC, 120 J, cargar, «¡Apártense!» y mantener pulsada la descarga.</p>
+
+  <div class="dev" id="dev">
+    <div class="scr">
+      <div class="sbar">
+        <span class="pill mode" id="pMode">ASINCRÓNICO</span>
+        <span class="pill en" id="pEn">150 J</span>
+        <span class="pill" id="pPads">SIN PARCHES</span>
+        <span class="r"><span id="pShocks">Descargas: 0</span><span id="pClock">00:00</span></span>
+      </div>
+      <div class="traces">
+        <div class="tr"><span class="lb" style="color:var(--ecg)" id="ecgLb">PALAS · x1</span><canvas id="cvEcg"></canvas></div>
+        <div class="num fc"><span class="k">FC <span class="heart" id="heart">♥</span></span><span class="v" id="vFc">---</span></div>
+        <div class="tr"><span class="lb" style="color:var(--spo2)">PLETH</span><canvas id="cvPl"></canvas></div>
+        <div class="num sp"><span class="k">SpO₂ %</span><span class="v" id="vSp">---</span></div>
+      </div>
+      <div class="chg"><i id="chgBar"></i></div>
+      <div class="msg" id="msg"></div>
+      <div class="alarm" id="alarm" hidden>FV / TV</div>
+      <div class="flash" id="flash"></div>
+    </div>
+
+    <div class="ctl">
+      <div class="step">
+        <h4><span class="n">1</span>SELECCIÓN DE ENERGÍA</h4>
+        <div class="dial">
+          <div class="knob" id="knob" role="slider" tabindex="0" aria-label="Energía" aria-valuemin="2" aria-valuemax="200"></div>
+          <div class="ev"><b id="vEn">150</b><small>julios · bifásico</small></div>
+        </div>
+        <div class="pm"><button type="button" id="enDn" aria-label="Bajar energía">−</button><button type="button" id="enUp" aria-label="Subir energía">+</button></div>
+      </div>
+      <button type="button" class="bsync" id="bSync" aria-pressed="false"><span class="led"></span>SINC</button>
+      <button type="button" class="bcharge" id="bCharge"><span class="n">2</span>CARGAR</button>
+      <button type="button" class="bshock" id="bShock"><span class="n" style="background:#fff;color:#d8341f">3</span>⚡ DESCARGA</button>
+      <button type="button" class="bdis" id="bDisarm">Desarmar (descarga interna)</button>
+    </div>
+  </div>
+
+  <div class="prep" id="prep" aria-label="Preparación">
+    <button type="button" data-p="sed">Sedoanalgesia</button>
+    <button type="button" data-p="pads">Colocar parches</button>
+    <button type="button" data-p="o2">Retirar O₂ del tórax</button>
+    <button type="button" data-p="clear">Anunciar «¡Apártense!»</button>
+  </div>
+
+  <div class="row2">
+    <div class="card">
+      <h3>Mesa del docente <small>(en la app, en el dispositivo del docente)</small></h3>
+      <label class="fld">Ritmo del paciente
+        <select id="selR">
+          <option value="tv" selected>TV monomorfa con pulso (175/min)</option>
+          <option value="fa">Fibrilación auricular rápida</option>
+          <option value="flutter">Flutter auricular 2:1 (150/min)</option>
+          <option value="tsv">Taquicardia supraventricular (180/min)</option>
+          <option value="tvsp">TV sin pulso</option>
+          <option value="fv">Fibrilación ventricular</option>
+          <option value="sinus">Ritmo sinusal (80/min)</option>
+          <option value="asis">Asistolia</option>
+        </select></label>
+      <label class="fld">Tras una descarga correcta
+        <select id="selOut">
+          <option value="sinus" selected>Revierte a ritmo sinusal</option>
+          <option value="same">Persiste el mismo ritmo</option>
+          <option value="fv">Pasa a fibrilación ventricular</option>
+          <option value="asis">Pasa a asistolia</option>
+          <option value="rand">Al azar (revierte 2 de cada 3)</option>
+        </select></label>
+      <label class="chk"><input type="checkbox" id="optRonT" checked> Una descarga sin SINC sobre la onda T provoca FV (R sobre T)</label>
+      <label class="chk"><input type="checkbox" id="optKeep"> Mantener SINC tras la descarga (por defecto, el equipo vuelve a asincrónico)</label>
+      <label class="chk"><input type="checkbox" id="optBeep" checked> Pitido de cada QRS</label>
+      <label class="chk"><input type="checkbox" id="optVoice" checked> Mensajes de voz</label>
+      <label class="chk"><input type="checkbox" id="optAlarm" checked> Alarma de FV / TV sin pulso / asistolia</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <button type="button" class="btn" id="bSilence">Silenciar alarma 2 min</button>
+        <button type="button" class="btn" id="bReset">Reiniciar</button>
+      </div>
+      <details>
+        <summary>Energías orientativas (ERC 2021, bifásico)</summary>
+        <table class="ref">
+          <tr><th>Ritmo</th><th>Modo</th><th>Energía</th></tr>
+          <tr><td>FV / TV sin pulso</td><td>Asincrónico</td><td>≥ 150 J la 1.ª; subir si no revierte</td></tr>
+          <tr><td>TV con pulso</td><td>SINC</td><td>120–150 J, subiendo</td></tr>
+          <tr><td>Fibrilación auricular</td><td>SINC</td><td>Energía máxima</td></tr>
+          <tr><td>Flutter y TSV</td><td>SINC</td><td>70–120 J, subiendo</td></tr>
+        </table>
+        <p style="font-size:12px;color:var(--mut)">La AHA remite a la energía del fabricante (120–200 J). Son valores de referencia para la maqueta; el contenido final lo revisará el docente.</p>
+      </details>
+    </div>
+    <div class="card">
+      <h3>Registro y evaluación <small>(lo que vería el docente al terminar)</small></h3>
+      <ul class="log" id="log"></ul>
+    </div>
+  </div>
+
+  <h2>Cómo encajaría en PSiNUSAL</h2>
+  <ul>
+    <li><b>El estudiante</b> maneja el desfibrilador en su dispositivo: un botón «Desfibrilador» abre este panel junto al monitor que ya ve. El docente puede activarlo o no para cada caso.</li>
+    <li><b>El docente</b> ve en directo cada paso (energía, SINC, carga, descarga) y decide qué pasa después: revierte, persiste, degenera a FV… Si el estudiante descarga sin sincronizar sobre la onda T, el ritmo pasa a FV.</li>
+    <li>Al terminar, el registro con la evaluación queda para el debriefing: indicación, modo, energía, avisos de seguridad y tiempos.</li>
+    <li>El sonido se genera en el propio dispositivo, sin archivos: funciona también en el modo offline y en la APK.</li>
+  </ul>
+</div>
+
+<script>
+(()=>{
+'use strict';
+/* ================= Ritmos ================= */
+const RH = {
+  sinus:   { name:'Ritmo sinusal',               pulse:true,  beats:true,  kind:'p',    hr:80 },
+  fa:      { name:'Fibrilación auricular rápida', pulse:true,  beats:true,  kind:'n' },
+  flutter: { name:'Flutter auricular 2:1',        pulse:true,  beats:true,  kind:'n' },
+  tsv:     { name:'Taquicardia supraventricular', pulse:true,  beats:true,  kind:'n' },
+  tv:      { name:'TV monomorfa con pulso',       pulse:true,  beats:true,  kind:'w' },
+  tvsp:    { name:'TV sin pulso',                 pulse:false, beats:true,  kind:'w' },
+  fv:      { name:'Fibrilación ventricular',      pulse:false, beats:false },
+  asis:    { name:'Asistolia',                    pulse:false, beats:false },
+};
+const SYNC_RHYTHMS = ['tv','fa','flutter','tsv'], DEFIB_RHYTHMS = ['fv','tvsp'];
+const FS = 250; let WIN = 6;                 // muestras por segundo · segundos en pantalla
+const G = { t:0, r:'tv', beats:[], next:0.3, hold:0, art:null, fvPh:[0,1.3,2.1,4.2], lastSample:0 };
+const g = (d,c,w,a)=> a*Math.exp(-((d-c)*(d-c))/(2*w*w));
+function rrFor(r){
+  switch(r){
+    case 'sinus': return 60/RH.sinus.hr*(1+(Math.random()-.5)*.05);
+    case 'fa': return .34 + Math.random()*.42;
+    case 'flutter': return .4;
+    case 'tsv': return 60/180;
+    default: return 60/175*(1+(Math.random()-.5)*.02);   // TV
+  }
+}
+function schedule(upTo){
+  const R = RH[G.r];
+  if(!R.beats) return;
+  if(G.next < G.hold) G.next = G.hold + .15;
+  while(G.next <= upTo + 1){
+    const rr = rrFor(G.r), tc = R.kind==='w' ? .13 + .2*rr : Math.min(.3, .1 + .22*rr);
+    G.beats.push({ t0:G.next, rr, kind:R.kind, tc });
+    G.next += rr;
+  }
+  while(G.beats.length && G.beats[0].t0 < upTo - 3) G.beats.shift();
+}
+function tpl(d, b){
+  if(b.kind==='w') return g(d,0,.032,1.35) + g(d,.075,.03,-.75) + g(d,b.tc,.055,-.38);
+  let v = g(d,-.022,.008,-.12) + g(d,0,.011,1.25) + g(d,.026,.01,-.28) + g(d,b.tc,.048,.3);
+  if(b.kind==='p') v += g(d,-.16,.025,.14);
+  return v;
+}
+function ecgAt(t){
+  let v = 0;
+  const R = RH[G.r], stunned = t < G.hold;
+  for(const b of G.beats){ const d = t - b.t0; if(d > -.3 && d < .7) v += tpl(d, b); }
+  if(!stunned){
+    if(G.r==='fa') v += .05*Math.sin(2*Math.PI*5.3*t) + .035*Math.sin(2*Math.PI*7.1*t+1) + .025*Math.sin(2*Math.PI*9.7*t+2);
+    else if(G.r==='flutter'){ const p = (t*5) % 1; v += p < .8 ? .12 - .3*(p/.8) : -.18 + .3*((p-.8)/.2); }
+    else if(G.r==='fv'){
+      const a = .55 + .25*Math.sin(2*Math.PI*.23*t);
+      v += a*(.5*Math.sin(2*Math.PI*4.6*t+G.fvPh[0]) + .3*Math.sin(2*Math.PI*5.9*t+G.fvPh[1]) + .25*Math.sin(2*Math.PI*3.7*t+G.fvPh[2]) + .15*Math.sin(2*Math.PI*7.3*t+G.fvPh[3]));
+    } else if(G.r==='asis') v += .03*Math.sin(2*Math.PI*.3*t);
+  }
+  v += (Math.random() - .5)*.025;
+  if(G.art && t >= G.art.t){ const d = t - G.art.t; v = d < .05 ? 9 : v + G.art.off*Math.exp(-(d-.05)/.45); }
+  return v;
+}
+function plethAt(t){
+  if(!RH[G.r].pulse || t < G.hold) return (Math.random()-.5)*.02;
+  let v = 0;
+  const amp = G.r==='tv' ? .45 : G.r==='tsv' ? .6 : 1;
+  for(const b of G.beats){ const d = t - b.t0 - .22; if(d > -.1 && d < 1) v += amp*(g(d,.12,.06,1) + g(d,.38,.1,.32)); }
+  return v;
+}
+function setRhythm(r, at){
+  G.r = r;
+  G.beats = G.beats.filter(b=> b.t0 <= at);
+  G.next = Math.max(at, G.hold) + .15;
+  G.fvPh = G.fvPh.map(()=> Math.random()*6);
+}
+
+/* ================= Sonido ================= */
+const AU = { ctx:null, readyT:null, alarmT:null, silencedUntil:0, chg:null };
+function ac(){
+  if(!AU.ctx){ const C = window.AudioContext || window.webkitAudioContext; if(!C) return null; AU.ctx = new C(); }
+  if(AU.ctx.state==='suspended') AU.ctx.resume();
+  return AU.ctx;
+}
+function tone(f, dur, type, vol, when){
+  const c = AU.ctx; if(!c) return;   // el sonido empieza con el primer toque (los navegadores lo exigen)
+  const t = c.currentTime + (when||0), o = c.createOscillator(), gn = c.createGain();
+  o.type = type || 'sine'; o.frequency.value = f;
+  gn.gain.setValueAtTime(0, t); gn.gain.linearRampToValueAtTime(vol||.15, t+.008); gn.gain.setValueAtTime(vol||.15, t+dur-.02); gn.gain.linearRampToValueAtTime(0, t+dur);
+  o.connect(gn).connect(c.destination); o.start(t); o.stop(t+dur+.02);
+}
+const S = {
+  qrs(){ if(!$('optBeep').checked) return; tone(sync ? 1046 : 880, .07, 'sine', .11); },
+  charge(dur){
+    const c = ac(); if(!c) return; S.stopCharge();
+    const t = c.currentTime, o = c.createOscillator(), o2 = c.createOscillator(), f = c.createBiquadFilter(), gn = c.createGain(), lfo = c.createOscillator(), lg = c.createGain();
+    o.type = 'sawtooth'; o2.type = 'sine';
+    o.frequency.setValueAtTime(180, t); o.frequency.exponentialRampToValueAtTime(1500, t+dur);
+    o2.frequency.setValueAtTime(360, t); o2.frequency.exponentialRampToValueAtTime(3000, t+dur);
+    f.type = 'lowpass'; f.frequency.value = 2600;
+    lfo.frequency.value = 18; lg.gain.value = .015; lfo.connect(lg).connect(gn.gain);
+    gn.gain.setValueAtTime(0, t); gn.gain.linearRampToValueAtTime(.045, t+.15);
+    o.connect(f); o2.connect(f); f.connect(gn).connect(c.destination);
+    [o,o2,lfo].forEach(x=>{ x.start(t); x.stop(t+dur+.05); });
+    AU.chg = { gn, nodes:[o,o2,lfo] };
+  },
+  stopCharge(){ if(!AU.chg) return; try{ const t = AU.ctx.currentTime; AU.chg.gn.gain.cancelScheduledValues(t); AU.chg.gn.gain.setValueAtTime(AU.chg.gn.gain.value, t); AU.chg.gn.gain.linearRampToValueAtTime(0, t+.05); AU.chg.nodes.forEach(n=>n.stop(t+.08)); }catch(e){} AU.chg = null; },
+  readyStart(){ S.readyStop(); const beat = ()=>{ tone(1480, .12, 'square', .045); tone(1480, .12, 'square', .045, .2); }; beat(); AU.readyT = setInterval(beat, 900); },
+  readyStop(){ clearInterval(AU.readyT); AU.readyT = null; },
+  thump(){
+    const c = ac(); if(!c) return;
+    const t = c.currentTime, len = Math.floor(c.sampleRate*.35), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for(let i = 0; i < len; i++) d[i] = (Math.random()*2-1)*Math.pow(1-i/len, 3);
+    const n = c.createBufferSource(), f = c.createBiquadFilter(), gn = c.createGain();
+    n.buffer = buf; f.type = 'lowpass'; f.frequency.value = 260; gn.gain.value = 1.1;
+    n.connect(f).connect(gn).connect(c.destination); n.start(t);
+    const o = c.createOscillator(), g2 = c.createGain();
+    o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(38, t+.3);
+    g2.gain.setValueAtTime(.7, t); g2.gain.exponentialRampToValueAtTime(.001, t+.35);
+    o.connect(g2).connect(c.destination); o.start(t); o.stop(t+.4);
+    tone(3200, .015, 'square', .08);
+  },
+  disarm(){ const c = ac(); if(!c) return; const t = c.currentTime, o = c.createOscillator(), gn = c.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(900, t); o.frequency.exponentialRampToValueAtTime(220, t+.45);
+    gn.gain.setValueAtTime(.12, t); gn.gain.linearRampToValueAtTime(0, t+.5); o.connect(gn).connect(c.destination); o.start(t); o.stop(t+.55); },
+  error(){ tone(330, .12, 'square', .07); tone(262, .18, 'square', .07, .16); },
+  click(){ tone(2200, .02, 'square', .04); },
+  alarmBurst(){   // patrón de prioridad alta: 3 + 2 pulsos
+    [0,.25,.5,1.0,1.25].forEach((w,i)=> tone(i<3 ? 988 : 1175, .16, 'square', .05, w));
+  },
+};
+function say(txt){
+  if(!$('optVoice').checked || !('speechSynthesis' in window)) return;
+  try{ speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(txt); u.lang = 'es-ES'; u.rate = 1.05;
+    const v = speechSynthesis.getVoices().find(v=>/^es(-|_)ES/i.test(v.lang)) || speechSynthesis.getVoices().find(v=>/^es/i.test(v.lang)); if(v) u.voice = v;
+    speechSynthesis.speak(u); }catch(e){}
+}
+
+/* ================= Estado del desfibrilador ================= */
+const $ = id=> document.getElementById(id);
+const ENERGIES = [2,3,5,7,10,15,20,30,50,70,85,100,120,150,170,200];
+let eIdx = ENERGIES.indexOf(150), sync = false, state = 'idle', chgStart = 0, chgDur = 0, readyAt = 0, chargedE = 0;
+let shocks = 0, held = false, waitSync = 0, startClock = performance.now();
+const prep = { sed:0, pads:0, o2:0, clear:-1e9 };
+const E = ()=> ENERGIES[eIdx];
+
+function msg(t, cls, ms){ const m = $('msg'); m.textContent = t || ''; m.className = 'msg' + (cls ? ' '+cls : ''); clearTimeout(msg._t); if(ms) msg._t = setTimeout(()=>{ if(m.textContent===t) msg(''); }, ms); }
+function clock(){ const s = Math.floor((performance.now() - startClock)/1000); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); }
+function log(text, cls){
+  const li = document.createElement('li'); li.className = cls || '';
+  const t = document.createElement('span'); t.className = 't'; t.textContent = clock();
+  const x = document.createElement('span'); x.className = 'x'; x.innerHTML = text;
+  li.append(t, x); $('log').prepend(li);
+}
+function ui(){
+  $('vEn').textContent = E(); $('knob').setAttribute('aria-valuenow', E());
+  $('knob').style.transform = 'rotate(' + (-135 + 270*eIdx/(ENERGIES.length-1)) + 'deg)';
+  $('pEn').textContent = (state==='ready' ? 'CARGADO ' + chargedE : E()) + ' J';
+  $('pEn').classList.toggle('ready', state==='ready');
+  $('pMode').textContent = sync ? 'SINCRONIZADO' : 'ASINCRÓNICO'; $('pMode').classList.toggle('sync', sync);
+  $('bSync').classList.toggle('on', sync); $('bSync').setAttribute('aria-pressed', String(sync));
+  $('ecgLb').textContent = sync ? 'PALAS · SINC ▼' : 'PALAS · x1';
+  $('pPads').textContent = prep.pads ? 'PARCHES OK' : 'SIN PARCHES';
+  $('bShock').classList.toggle('ready', state==='ready');
+  $('bCharge').disabled = state==='charging';
+  $('pShocks').textContent = 'Descargas: ' + shocks;
+}
+function setEnergy(i){
+  i = Math.max(0, Math.min(ENERGIES.length-1, i)); if(i===eIdx) return;
+  eIdx = i; S.click();
+  if(state==='charging' || state==='ready'){ disarm('Energía cambiada: vuelva a cargar'); }
+  ui();
+}
+function toggleSync(){
+  sync = !sync; S.click();
+  log(sync ? 'SINC activado' : 'SINC desactivado (modo asincrónico)');
+  if(sync && !RH[G.r].beats) msg('SINC: NO SE DETECTAN ONDAS R', '', 3000);
+  ui();
+}
+function charge(){
+  ac();
+  if(!prep.pads){ S.error(); msg('CONECTE LOS PARCHES', 'red', 2500); say('Conecte los parches'); log('Intento de carga sin parches', 'warn'); return; }
+  if(state==='charging') return;
+  S.readyStop();
+  state = 'charging'; chgStart = performance.now(); chgDur = (1.2 + 5.3*E()/200)*1000; chargedE = E();
+  S.charge(chgDur/1000); msg('CARGANDO ' + E() + ' J'); say('Cargando');
+  log('Carga a <b>' + E() + ' J</b>' + (sync ? ' (SINC)' : ''));
+  ui();
+}
+function onReady(){
+  state = 'ready'; readyAt = performance.now(); $('chgBar').style.width = '100%';
+  S.stopCharge(); S.readyStart(); msg('DESCARGA DISPONIBLE\nPULSE ⚡' + (sync ? ' (MANTENGA PULSADO)' : ''), 'red');
+  say('Carga completa. Apártense del paciente.');
+  ui();
+}
+function disarm(why){
+  if(state==='idle') return;
+  state = 'idle'; waitSync = 0; S.stopCharge(); S.readyStop(); S.disarm(); $('chgBar').style.width = '0';
+  msg(why || 'DESCARGA INTERNA', '', 2500); log('Desarmado: ' + (why || 'descarga interna'), 'warn');
+  ui();
+}
+
+/* La descarga: botón mantenido. En SINC espera a la siguiente R; si se suelta antes, no descarga. */
+function shockDown(){
+  ac();
+  if(state!=='ready'){ S.error(); msg(state==='charging' ? 'ESPERE A QUE TERMINE LA CARGA' : 'CARGUE ANTES DE DESCARGAR', '', 2000); return; }
+  held = true; $('bShock').classList.add('held');
+  if(sync){ waitSync = performance.now(); msg('SINC: ESPERANDO ONDA R…\nMANTENGA PULSADO', 'red'); }
+  else discharge(G.t, false);
+}
+function shockUp(){
+  held = false; $('bShock').classList.remove('held');
+  if(waitSync){ waitSync = 0; msg('DESCARGA CANCELADA\nMantenga pulsado hasta la descarga', '', 3000); log(RH[G.r].beats ? 'Descarga sincronizada cancelada: se soltó el botón antes de la onda R' : 'Descarga sincronizada imposible: en ' + RH[G.r].name + ' no hay ondas R. Hay que desactivar SINC.', 'warn'); }
+}
+function discharge(at, synced){
+  waitSync = 0; state = 'idle'; S.readyStop(); S.thump(); $('chgBar').style.width = '0';
+  const f = $('flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+  const dev = $('dev'); dev.animate && dev.animate([{ transform:'translateX(0)' },{ transform:'translateX(-5px)' },{ transform:'translateX(4px)' },{ transform:'translateX(0)' }], { duration:220 });
+  shocks++;
+  const before = G.r, R = RH[before];
+  // ¿cayó en el periodo vulnerable (onda T)?
+  let onT = false;
+  if(!synced && R.beats && R.pulse){
+    const b = [...G.beats].reverse().find(b=> b.t0 <= at);
+    if(b){ const ph = at - b.t0; onT = ph > b.tc - .05 && ph < b.tc + .02;  }   // rama ascendente y pico de la T
+  }
+  G.art = { t:at, off:(Math.random() < .5 ? -1 : 1)*(1.8 + Math.random()) };
+  G.hold = at + 1.4;
+  let after = $('selOut').value;
+  if(after==='rand') after = Math.random() < 2/3 ? 'sinus' : 'same';
+  if(after==='same') after = before;
+  let why = '';
+  if(onT && $('optRonT').checked){ after = 'fv'; why = 'R sobre T'; }
+  if(before==='sinus' || before==='asis'){ if($('selOut').value!=='same' && !onT) after = before; }
+  setRhythm(after, at); hrBuf = []; $('selR').value = after;
+  msg('DESCARGA ADMINISTRADA ' + chargedE + ' J', 'ok', 2500); say('Descarga administrada');
+  evaluate(before, synced, onT);
+  log('⚡ <b>Descarga ' + shocks + '</b> · ' + chargedE + ' J · ' + (synced ? 'sincronizada' : 'asincrónica') + ' · ' + R.name + ' → <b>' + RH[after].name + '</b>' + (why ? ' (' + why + ')' : ''), 'sh');
+  if(sync && !$('optKeep').checked){ sync = false; setTimeout(()=>{ log('El equipo vuelve a modo asincrónico tras la descarga'); }, 50); }
+  ui();
+}
+function evaluate(r, synced, onT){
+  const e = chargedE, out = [];
+  if(r==='sinus') out.push(['err','Descarga no indicada: el paciente está en ritmo sinusal.']);
+  else if(r==='asis') out.push(['err','Descarga no indicada: la asistolia no es un ritmo desfibrilable. RCP y adrenalina.']);
+  else if(DEFIB_RHYTHMS.includes(r)){
+    out.push(['ok','Ritmo desfibrilable: descarga indicada.']);
+    if(e < 120) out.push(['warn','Energía baja para desfibrilar (' + e + ' J): ERC ≥ 150 J; AHA 120–200 J.']);
+    else out.push(['ok','Energía adecuada para desfibrilar (' + e + ' J).']);
+  } else if(SYNC_RHYTHMS.includes(r)){
+    if(!prep.sed) out.push(['err','Cardioversión sin sedoanalgesia en un paciente con pulso.']);
+    if(synced) out.push(['ok','Cardioversión sincronizada: correcto.']);
+    else out.push(['err','Descarga SIN sincronizar en un ritmo con pulso: riesgo de FV (R sobre T)' + (onT ? '. Ha caído sobre la onda T.' : '.')]);
+    const rng = r==='tv' ? [120,150] : r==='fa' ? [200,200] : [70,120];
+    const txt = r==='fa' ? 'energía máxima' : rng[0] + '–' + rng[1] + ' J';
+    if(e < rng[0] || e > rng[1]) out.push(['warn','Energía ' + e + ' J; orientativa para este ritmo: ' + txt + '.']);
+    else out.push(['ok','Energía en el rango orientativo (' + txt + ').']);
+  }
+  if(!prep.pads) out.push(['err','Sin parches.']);
+  if(performance.now() - prep.clear > 20000) out.push(['warn','No se anunció «¡Apártense!» antes de la descarga.']);
+  if(!prep.o2) out.push(['warn','No consta retirada del O₂ del tórax (riesgo de incendio).']);
+  out.reverse().forEach(([c,t])=> log((c==='ok' ? '✓ ' : c==='warn' ? '⚠ ' : '✗ ') + t, c));
+}
+
+/* ================= Pantalla (barrido) ================= */
+const cvE = $('cvEcg'), cvP = $('cvPl'), cxE = cvE.getContext('2d'), cxP = cvP.getContext('2d');
+let W = 0, HE = 0, HP = 0, dpr = 1, lastX = -1, lastYE = 0, lastYP = 0;
+function resize(){
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  [cvE, cvP].forEach(c=>{ const r = c.getBoundingClientRect(); c.width = Math.max(1, Math.round(r.width*dpr)); c.height = Math.max(1, Math.round(r.height*dpr)); });
+  W = cvE.width; HE = cvE.height; HP = cvP.height; WIN = W/dpr < 520 ? 4 : 6;   // en el móvil, menos segundos para que se vean bien los complejos
+  [cxE, cxP].forEach(c=>{ c.fillStyle = '#05080a'; c.fillRect(0, 0, c.canvas.width, c.canvas.height); });
+  lastX = -1;
+}
+window.addEventListener('resize', resize);
+const yE = v=> HE*.58 - Math.max(-2.4, Math.min(2.4, v))*HE*.26;
+const yP = v=> HP*.85 - v*HP*.6;
+function marker(x){
+  const y = HE*.1, s = 7*dpr; cxE.fillStyle = '#ffffff';
+  cxE.beginPath(); cxE.moveTo(x - s, y); cxE.lineTo(x + s, y); cxE.lineTo(x, y + s*1.4); cxE.closePath(); cxE.fill();
+}
+let lastFrame = performance.now(), lastBeatSeen = -1, hrBuf = [];
+function frame(now){
+  const dt = Math.min(.1, (now - lastFrame)/1000); lastFrame = now;
+  const t1 = G.t + dt; schedule(t1);
+  const lw = 2*dpr, gap = 14*dpr;
+  cxE.lineWidth = lw; cxP.lineWidth = lw; cxE.lineJoin = cxP.lineJoin = 'round';
+  for(let ts = G.lastSample + 1/FS; ts <= t1; ts += 1/FS){
+    G.t = ts;
+    // detección de R (el modelo conoce cada QRS)
+    const R = RH[G.r];
+    if(R.beats){
+      for(const b of G.beats){
+        if(b.t0 > G.lastSample && b.t0 <= ts && b.t0 >= G.hold && b !== lastBeatSeen){
+          lastBeatSeen = b; S.qrs(); beatUi(b);
+          if(waitSync && held && state==='ready') discharge(b.t0, true);
+        }
+      }
+    }
+    const x = ((ts % WIN)/WIN)*W, ve = yE(ecgAt(ts)), vp = yP(plethAt(ts));
+    if(lastX < 0 || x < lastX){ lastX = x; lastYE = ve; lastYP = vp; G.lastSample = ts; continue; }
+    cxE.fillStyle = cxP.fillStyle = '#05080a';
+    cxE.fillRect(x + 1, 0, gap, HE); cxP.fillRect(x + 1, 0, gap, HP);
+    cxE.strokeStyle = G.art && ts >= G.art.t && ts < G.art.t + .4 ? '#ffffff' : '#35ff6b';
+    cxE.beginPath(); cxE.moveTo(lastX, lastYE); cxE.lineTo(x, ve); cxE.stroke();
+    cxP.strokeStyle = '#21d4fd'; cxP.beginPath(); cxP.moveTo(lastX, lastYP); cxP.lineTo(x, vp); cxP.stroke();
+    if(sync && R.beats && lastBeatSeen && lastBeatSeen.t0 > G.lastSample - .001 && lastBeatSeen.t0 <= ts) marker(x);
+    lastX = x; lastYE = ve; lastYP = vp; G.lastSample = ts;
+  }
+  G.t = t1;
+  // carga
+  if(state==='charging'){ const p = Math.min(1, (now - chgStart)/chgDur); $('chgBar').style.width = (p*100) + '%'; if(p >= 1) onReady(); }
+  if(state==='ready' && now - readyAt > 60000) disarm('Descarga interna automática a los 60 s');
+  if(waitSync && now - waitSync > 4000 && !RH[G.r].beats){ msg('SINC: NO SE DETECTAN ONDAS R\n¿Ritmo desfibrilable? Desactive SINC', 'red'); }
+  // números
+  const R = RH[G.r];
+  if(!R.beats || G.t < G.hold) $('vFc').textContent = '---';
+  $('vSp').textContent = R.pulse && G.t >= G.hold + 2 ? (G.r==='tv' ? '91' : '95') : '---';
+  // alarma
+  const al = !R.pulse && $('optAlarm').checked;
+  $('alarm').hidden = !al; $('alarm').textContent = G.r==='asis' ? 'ASISTOLIA' : 'FV / TV';
+  if(al && Date.now() > AU.silencedUntil){ if(!AU.alarmT){ S.alarmBurst(); AU.alarmT = setInterval(()=>{ if(Date.now() > AU.silencedUntil && $('optAlarm').checked && !RH[G.r].pulse) S.alarmBurst(); }, 7000); } }
+  else if(AU.alarmT && (!al)){ clearInterval(AU.alarmT); AU.alarmT = null; }
+  $('pClock').textContent = clock();
+  requestAnimationFrame(frame);
+}
+function beatUi(b){
+  const h = $('heart'); h.classList.add('on'); setTimeout(()=>h.classList.remove('on'), 120);
+  hrBuf.push(b.rr); if(hrBuf.length > 6) hrBuf.shift();
+  const rr = hrBuf.reduce((a,c)=>a+c, 0)/hrBuf.length; $('vFc').textContent = Math.round(60/rr);
+}
+
+/* ================= Controles ================= */
+$('enUp').onclick = ()=>{ ac(); setEnergy(eIdx + 1); };
+$('enDn').onclick = ()=>{ ac(); setEnergy(eIdx - 1); };
+(()=>{   // perilla: arrastrar en vertical, rueda o flechas
+  const k = $('knob'); let y0 = null, i0 = 0;
+  k.addEventListener('pointerdown', e=>{ ac(); y0 = e.clientY; i0 = eIdx; k.setPointerCapture(e.pointerId); });
+  k.addEventListener('pointermove', e=>{ if(y0===null) return; setEnergy(i0 + Math.round((y0 - e.clientY)/14)); });
+  k.addEventListener('pointerup', ()=>{ y0 = null; }); k.addEventListener('pointercancel', ()=>{ y0 = null; });
+  k.addEventListener('wheel', e=>{ e.preventDefault(); ac(); setEnergy(eIdx + (e.deltaY < 0 ? 1 : -1)); }, { passive:false });
+  k.addEventListener('keydown', e=>{ if(e.key==='ArrowUp' || e.key==='ArrowRight'){ e.preventDefault(); setEnergy(eIdx+1); } if(e.key==='ArrowDown' || e.key==='ArrowLeft'){ e.preventDefault(); setEnergy(eIdx-1); } });
+})();
+$('bSync').onclick = ()=>{ ac(); toggleSync(); };
+$('bCharge').onclick = charge;
+$('bDisarm').onclick = ()=>{ ac(); if(state==='idle'){ S.click(); return; } disarm('Descarga interna'); };
+(()=>{   // descarga: hay que mantenerla pulsada
+  const b = $('bShock');
+  b.addEventListener('pointerdown', e=>{ e.preventDefault(); try{ b.setPointerCapture(e.pointerId); }catch(x){} shockDown(); });
+  ['pointerup','pointercancel'].forEach(ev=> b.addEventListener(ev, ()=>{ if(held) shockUp(); }));
+  b.addEventListener('contextmenu', e=> e.preventDefault());
+  b.addEventListener('keydown', e=>{ if((e.key===' ' || e.key==='Enter') && !e.repeat){ e.preventDefault(); shockDown(); } });
+  b.addEventListener('keyup', e=>{ if((e.key===' ' || e.key==='Enter') && held){ e.preventDefault(); shockUp(); } });
+})();
+$('prep').addEventListener('click', e=>{
+  const b = e.target.closest('button[data-p]'); if(!b) return; ac(); const p = b.dataset.p;
+  if(p==='clear'){ prep.clear = performance.now(); b.classList.add('done'); setTimeout(()=>b.classList.remove('done'), 20000); say('¡Apártense! Yo fuera, tú fuera, todos fuera.'); log('Aviso de seguridad: «¡Apártense!»'); return; }
+  prep[p] = prep[p] ? 0 : 1; b.classList.toggle('done', !!prep[p]); S.click();
+  const t = { sed:'Sedoanalgesia', pads:'Parches colocados', o2:'O₂ retirado del tórax' }[p];
+  log(prep[p] ? t : t + ' (anulado)'); ui();
+});
+$('selR').onchange = e=>{ ac(); G.hold = 0; G.art = null; setRhythm(e.target.value, G.t); hrBuf = []; log('Docente: ritmo → <b>' + RH[G.r].name + '</b>'); };
+$('bSilence').onclick = ()=>{ AU.silencedUntil = Date.now() + 120000; log('Alarma silenciada 2 min'); };
+$('bReset').onclick = ()=>{ disarm(); msg(''); sync = false; shocks = 0; prep.sed = prep.pads = prep.o2 = 0; prep.clear = -1e9;
+  document.querySelectorAll('#prep button').forEach(b=>b.classList.remove('done'));
+  eIdx = ENERGIES.indexOf(150); G.hold = 0; G.art = null; setRhythm($('selR').value, G.t); $('log').textContent = ''; startClock = performance.now(); ui(); };
+
+resize(); ui(); log('Paciente en <b>' + RH[G.r].name + '</b>. Desfibrilador encendido en modo manual.');
+requestAnimationFrame(t=>{ lastFrame = t; requestAnimationFrame(frame); });
+})();
+</script>
+</body>
+</html>
